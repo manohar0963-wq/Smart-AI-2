@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Size AI</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js"></script>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#111;color:#fff;text-align:center}
+.box{position:relative;max-width:480px;margin:auto}
+video,canvas{width:100%;border-radius:12px;display:block}
+canvas{position:absolute;left:0;top:0}
+input,button,select{font-size:16px;padding:10px;margin:6px;border-radius:8px;border:0}
+button{background:#ff4d79;color:#fff}
+#result{font-size:20px;margin:12px}
+</style></head>
+<body>
+<h2>Smart Size AI 👗</h2>
+<select id="dress">
+  <option value="tshirt">T-Shirt</option>
+  <option value="kurta">Kurta</option>
+  <option value="shirt">Shirt</option>
+</select>
+<input id="h" type="number" placeholder="Height (cm)" value="170">
+<div class="box"><video id="v" playsinline muted></video><canvas id="c"></canvas></div>
+<button id="start">Start Camera</button>
+<button id="scan">Get My Size</button>
+<div id="result">Stand 2 meters away, full body visible</div>
+
+<script>
+const v=document.getElementById('v'),c=document.getElementById('c');
+const ctx=c.getContext('2d'),out=document.getElementById('result');
+let last=null;
+// Chest limits (cm) for M, L, XL. Above last = XXL. Edit these!
+const charts={tshirt:[98,106,114],kurta:[100,108,116],shirt:[96,104,112]};
+const sizes=['M','L','XL','XXL'];
+
+const pose=new Pose({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${f}`});
+pose.setOptions({modelComplexity:1,smoothLandmarks:true,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+pose.onResults(r=>{
+  c.width=v.videoWidth;c.height=v.videoHeight;
+  ctx.clearRect(0,0,c.width,c.height);
+  last=r.poseLandmarks||null;
+  if(last){
+    drawConnectors(ctx,last,POSE_CONNECTIONS,{color:'#0f0',lineWidth:3});
+    drawLandmarks(ctx,last,{color:'#f00',radius:3});
+  }
+});
+
+document.getElementById('start').onclick=async()=>{
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});
+    await v.play();
+    (async function loop(){await pose.send({image:v});requestAnimationFrame(loop);})();
+    out.textContent='Camera ON. Step back, then tap Get My Size';
+  }catch(e){out.textContent='Camera error: '+e.message;}
+};
+
+document.getElementById('scan').onclick=()=>{
+  const H=+document.getElementById('h').value;
+  if(!last){out.textContent='Body not detected. Stand fully in view.';return;}
+  const L=last,W=v.videoWidth,Ht=v.videoHeight;
+  if(L[27].visibility<0.5||L[28].visibility<0.5){out.textContent='Feet not visible. Step back.';return;}
+  const dist=(a,b)=>Math.hypot((L[a].x-L[b].x)*W,(L[a].y-L[b].y)*Ht);
+  const ankleY=(L[27].y+L[28].y)/2*Ht;
+  const bodyPx=(ankleY-L[0].y*Ht)/0.9;   // nose-to-ankle is ~90% of height
+  const cmPerPx=H/bodyPx;
+  const shoulder=dist(11,12)*cmPerPx;
+  const hip=dist(23,24)*cmPerPx;
+  const chest=shoulder*2.6;              // rough estimate
+  const chart=charts[document.getElementById('dress').value];
+  let i=chart.findIndex(x=>chest<x); if(i<0)i=3;
+  out.innerHTML=`Shoulder: ${shoulder.toFixed(0)} cm<br>Hip width: ${hip.toFixed(0)} cm<br>Est. chest: ${chest.toFixed(0)} cm<br><b>Recommended size: ${sizes[i]}</b>`;
+};
+</script>
+</body></html>
